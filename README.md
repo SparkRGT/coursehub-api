@@ -300,7 +300,7 @@ Las rutas sin prefijo responden `404`: no hay alias silencioso que oculte un cli
 
 El flujo principal está en la colección [coursehub-api/collection](coursehub-api/collection), en formato Bruno: registro, inicio de sesión, lectura pública, una escritura rechazada por rol, una escritura aceptada por un `admin` y la lectura del curso creado. Las mismas peticiones, para explorar a mano, están en [coursehub-api/coursehub.http](coursehub-api/coursehub.http).
 
-La URL y las credenciales de práctica viven en `collection/environments/local.bru`; el token se captura en cada ejecución y se guarda como variable secreta de la sesión, nunca en el repositorio.
+La URL y el correo de práctica viven en `collection/environments/local.bru`. `adminPassword` y `studentPassword` se configuran como variables secretas del entorno Bruno: sus valores se guardan localmente, no en el repositorio. El token y los correos dinámicos se capturan en cada ejecución como variables secretas de sesión.
 
 | Paso | Petición | Qué comprueba |
 | --- | --- | --- |
@@ -315,7 +315,17 @@ La URL y las credenciales de práctica viven en `collection/environments/local.b
 ```bash
 # API local en marcha (npm run start:dev) y una cuenta admin preparada:
 cd coursehub-api/collection
-npx @usebruno/cli run . --env local
+npx @usebruno/cli run . --env local \
+  --env-var adminPassword="$COURSEHUB_ADMIN_PASSWORD" \
+  --env-var studentPassword="$COURSEHUB_STUDENT_PASSWORD"
+```
+
+En PowerShell, define primero `$env:COURSEHUB_ADMIN_PASSWORD` y `$env:COURSEHUB_STUDENT_PASSWORD` con credenciales de práctica y ejecútalo así:
+
+```powershell
+npx @usebruno/cli run . --env local `
+  --env-var adminPassword=$env:COURSEHUB_ADMIN_PASSWORD `
+  --env-var studentPassword=$env:COURSEHUB_STUDENT_PASSWORD
 ```
 
 La colección se ejecuta desde su propia carpeta; el cliente Bruno de escritorio abre la misma carpeta. La única preparación es la cuenta de administración de práctica, porque la API no permite elegir el rol al registrarse: se registra una vez en `POST /v1/auth/register` y se promueve con el `UPDATE users` de la sección [Autorización](#autorización). Después, la colección se puede repetir: el correo del estudiante se genera en cada ejecución y el título del curso admite duplicados.
