@@ -8,6 +8,8 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { QueryFailedError } from 'typeorm';
 import { CoursesService } from '../courses/courses.service.js';
 import { EstudiantesService } from '../estudiantes/estudiantes.service.js';
+import { EventsGateway } from '../events/events.gateway.js';
+import { ENROLLMENT_CREATED } from '../events/events.types.js';
 import { Enrollment } from './entities/matricula.entity.js';
 import { MatrículasModuleService } from './matrículas-module.service.js';
 
@@ -23,6 +25,7 @@ describe('MatrículasModuleService', () => {
   };
   const estudiantesService = { findOne: vi.fn() };
   const coursesService = { findOne: vi.fn() };
+  const eventsGateway = { publish: vi.fn() };
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -35,6 +38,7 @@ describe('MatrículasModuleService', () => {
         },
         { provide: EstudiantesService, useValue: estudiantesService },
         { provide: CoursesService, useValue: coursesService },
+        { provide: EventsGateway, useValue: eventsGateway },
       ],
     }).compile();
 
@@ -81,6 +85,33 @@ describe('MatrículasModuleService', () => {
       service.create({ studentId: 4, courseId: 1 }),
     ).rejects.toBeInstanceOf(ConflictException);
     expect(enrollmentRepository.save).not.toHaveBeenCalled();
+    expect(eventsGateway.publish).not.toHaveBeenCalled();
+  });
+
+  it('publica el aviso de matrícula creada después de guardar', async () => {
+    estudiantesService.findOne.mockResolvedValue({
+      id: 4,
+      name: 'Ana',
+      isActive: true,
+    });
+    coursesService.findOne.mockResolvedValue({ id: 1, title: 'NestJS' });
+    enrollmentRepository.findOne.mockResolvedValue(null);
+    enrollmentRepository.save.mockResolvedValue({ id: 5 });
+
+    const enrollment = await service.create({ studentId: 4, courseId: 1 });
+
+    expect(enrollment).toEqual({ id: 5 });
+    expect(eventsGateway.publish).toHaveBeenCalledWith({
+      type: ENROLLMENT_CREATED,
+      data: {
+        enrollmentId: 5,
+        studentId: 4,
+        studentName: 'Ana',
+        courseId: 1,
+        courseTitle: 'NestJS',
+        occurredAt: expect.any(String),
+      },
+    });
   });
 
   it('traduce la restricción única de PostgreSQL a 409', async () => {
@@ -96,6 +127,7 @@ describe('MatrículasModuleService', () => {
     await expect(
       service.create({ studentId: 4, courseId: 1 }),
     ).rejects.toBeInstanceOf(ConflictException);
+    expect(eventsGateway.publish).not.toHaveBeenCalled();
   });
 
   it('parametriza la búsqueda y combina filtros', async () => {

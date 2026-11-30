@@ -58,6 +58,12 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString()
   CORS_ORIGINS?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  THROTTLE_LIMIT?: number;
 }
 
 export function validateEnv(
@@ -66,6 +72,10 @@ export function validateEnv(
   const normalizedConfig = {
     ...config,
     JWT_EXPIRES_IN: config.JWT_EXPIRES_IN ?? '15m',
+    // El límite de peticiones por minuto y por IP es configuración externa:
+    // la prueba de carga de un entorno de práctica necesita medir la ruta y no
+    // el propio limitador.
+    THROTTLE_LIMIT: config.THROTTLE_LIMIT ?? 20,
   };
 
   const validated = plainToInstance(EnvironmentVariables, normalizedConfig, {

@@ -14,6 +14,7 @@ import { validateEnv } from './config/env.validation.js';
 import { createTypeOrmOptions } from './config/typeorm.config.js';
 import { CoursesModule } from './courses/courses.module.js';
 import { EstudiantesModule } from './estudiantes/estudiantes.module.js';
+import { EventsModule } from './events/events.module.js';
 import { MatrículasModuleModule } from './matrículas-module/matrículas-module.module.js';
 import { UsersModule } from './users/users.module.js';
 import { WelcomeController } from './welcome.controller.js';
@@ -33,15 +34,22 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       inject: [ConfigService],
       useFactory: (config: ConfigService) => createTypeOrmOptions(config),
     }),
-    ThrottlerModule.forRoot({
-      throttlers: [{ ttl: 60_000, limit: 20 }],
-      // Las pruebas e2e envían todas sus solicitudes desde la misma IP en
-      // segundos; el límite se cubre por unidad y aquí solo impediría que el
-      // conjunto fuese repetible.
-      skipIf: () => process.env.NODE_ENV === 'test',
+    ThrottlerModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        throttlers: [
+          { ttl: 60_000, limit: config.get<number>('THROTTLE_LIMIT') ?? 20 },
+        ],
+        // Las pruebas e2e envían todas sus solicitudes desde la misma IP en
+        // segundos; el límite se cubre por unidad y aquí solo impediría que el
+        // conjunto fuese repetible.
+        skipIf: () => process.env.NODE_ENV === 'test',
+      }),
     }),
     CoursesModule,
     EstudiantesModule,
+    EventsModule,
     MatrículasModuleModule,
     UsersModule,
     AuthModule,

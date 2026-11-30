@@ -1,0 +1,37 @@
+# Entorno de práctica reproducible: PostgreSQL y la API en contenedores.
+# Los valores salen de `.env.docker` (copia de `.env.docker.example`); aquí no
+# se escribe ningún secreto.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DATABASE_USER}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD}
+      POSTGRES_DB: ${DATABASE_NAME}
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - db-data:/var/lib/postgresql/data
+
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env.docker
+    environment:
+      NODE_ENV: production
+      PORT: 4500
+      # Dentro de la red de Compose la base se llama `db`, no `localhost`.
+      DATABASE_HOST: db
+      DATABASE_PORT: 5432
+    ports:
+      - '4500:4500'
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db-data:

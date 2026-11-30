@@ -1,0 +1,25 @@
+# Dependencias locales y resultados de compilación: se reconstruyen en la imagen.
+node_modules
+dist
+coverage
+*.tsbuildinfo
+
+# Secretos y configuración local: nunca dentro del contexto de construcción.
+.env
+.env.*
+
+# Material de práctica que no participa del runtime.
+.git
+.github
+test
+collection
+coursehub.http
+scripts
+README.md
+Dockerfile
+docker-compose.yml
+gen-schema.tmp.mjs
+
+# Logs y basura del sistema operativo.
+*.log
+.DS_Store

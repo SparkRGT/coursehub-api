@@ -51,6 +51,7 @@ psql -U postgres -c "CREATE DATABASE coursehub;"
 | `DATABASE_PASSWORD` | sí | `cambia-esta-clave` | Contraseña local. Reemplázala en `.env`. |
 | `DATABASE_NAME` | sí | `coursehub` | Nombre de la base |
 | `CORS_ORIGINS` | no | `http://localhost:3000` | Orígenes web permitidos, separados por coma |
+| `THROTTLE_LIMIT` | no | `20` | Peticiones por minuto y por IP. Se eleva solo en un entorno de práctica de carga. |
 
 La conexión se arma en `createTypeOrmOptions` con `ConfigService`. No hay host, puerto ni contraseña escritos en el código.
 
@@ -68,7 +69,7 @@ NODE_ENV=development; TypeORM synchronize=true
 
 En desarrollo, TypeORM crea y ajusta las tablas al iniciar. Los datos permanecen en PostgreSQL: reiniciar la API no borra cursos, estudiantes ni matrículas.
 
-Producción no modifica el esquema. Hay que construir y arrancar con `NODE_ENV=production`:
+Producción no modifica el esquema con `synchronize`. Hay que construir y arrancar con `NODE_ENV=production`:
 
 ```powershell
 npm run build
@@ -83,6 +84,8 @@ NODE_ENV=production; TypeORM synchronize=false
 ```
 
 `synchronize: true` no es la política de producción. La regla está en `isSynchronizeEnabled`: solo devuelve `true` cuando `NODE_ENV` es `development`.
+
+El esquema de producción avanza con migraciones versionadas: al arrancar se aplica `InitialSchema1750000000000` (generada desde las entidades) y queda registrada en la tabla `migrations`. Por eso una base ya creada por `synchronize` no sirve para este arranque: la migración inicial falla si las tablas existen. Usa una base vacía o ya migrada, como hace el entorno de [Docker](#producción-con-docker).
 
 En producción la API debe servirse por HTTPS. El token Bearer viaja en cada petición y, sin TLS, puede interceptarse en una red no confiable. La terminación TLS suele quedar en un proxy, balanceador o plataforma de despliegue. Los secretos (`JWT_SECRET`, `DATABASE_PASSWORD`) viven solo en el entorno y nunca en el repositorio.
 
@@ -330,6 +333,91 @@ npx @usebruno/cli run . --env local `
 
 La colección se ejecuta desde su propia carpeta; el cliente Bruno de escritorio abre la misma carpeta. La única preparación es la cuenta de administración de práctica, porque la API no permite elegir el rol al registrarse: se registra una vez en `POST /v1/auth/register` y se promueve con el `UPDATE users` de la sección [Autorización](#autorización). Después, la colección se puede repetir: el correo del estudiante se genera en cada ejecución y el título del curso admite duplicados.
 
+## Producción con Docker
+
+La imagen es multietapa ([coursehub-api/Dockerfile](coursehub-api/Dockerfile)): la etapa `build` compila con todas las dependencias; la etapa final recibe solo `dist` y las dependencias de producción (`npm ci --omit=dev`), corre como usuario `node` sin privilegios y declara un `HEALTHCHECK` contra `GET /v1/welcome`. [.dockerignore](coursehub-api/.dockerignore) deja fuera `node_modules`, `dist`, los `.env*` y el material de práctica, así que ni las dependencias locales ni los secretos entran al contexto de construcción.
+
+La imagen no contiene valores de configuración: los recibe al ejecutarse.
+
+| Variable | Obligatoria en el contenedor | Uso |
+| --- | --- | --- |
+| `NODE_ENV` | sí (`production`) | Apaga Swagger y `synchronize`, activa migraciones |
+| `PORT` | sí | Puerto HTTP y base del `HEALTHCHECK` |
+| `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME` | sí | Conexión a PostgreSQL |
+| `JWT_SECRET` | sí (mínimo 32 caracteres) | Firma de tokens |
+| `JWT_EXPIRES_IN` | no (`15m`) | Vigencia del token |
+| `CORS_ORIGINS` | no | Orígenes web permitidos |
+| `THROTTLE_LIMIT` | no (`20`) | Peticiones por minuto y por IP |
+
+Construcción y ejecución directa:
+
+```bash
+docker build -t coursehub-api:local .
+docker run --rm -p 4500:4500 --env-file .env.docker coursehub-api:local
+```
+
+El entorno de práctica completo (API y PostgreSQL) es reproducible con Compose:
+
+```bash
+cd coursehub-api
+cp .env.docker.example .env.docker   # reemplaza los valores marcados
+```
+
+```bash
+docker compose --env-file .env.docker up --build
+curl http://localhost:4500/v1/welcome
+```
+
+La base `db` declara un `pg_isready` como *healthcheck* y la API espera a que esté sana antes de arrancar; los datos viven en el volumen `db-data` y la API no monta código ni escribe archivos. Las variables se toman de `.env.docker`, que está en `.gitignore`: el repositorio solo guarda la plantilla [coursehub-api/.env.docker.example](coursehub-api/.env.docker.example).
+
+En producción no se publica `/docs` ni `/docs-json` (`404`), porque la interfaz expone toda la superficie de la API. Las rutas siguen versionadas en `/v1`.
+
+**Qué se comprobó y qué no.** Se ejecutaron las instrucciones de la etapa final (`npm ci --omit=dev` y `node dist/main.js`) contra PostgreSQL, con la migración aplicada, el flujo principal completo y el canal de eventos en vivo. El `docker build` no se pudo ejecutar donde se preparó la entrega porque ese entorno no tiene demonio Docker: la construcción de la imagen queda para verificar en una máquina con Docker, con los mismos comandos documentados arriba.
+
+## Extensión: canal de eventos WebSocket
+
+De las tres opciones de la semana (WebSocket, GraphQL o microservicio) se elige WebSocket porque el caso es un aviso unidireccional: el panel de administración necesita saber que se creó una matrícula, sin consultas nuevas que modelar ni un segundo proceso que operar y desplegar.
+
+El canal vive en `ws://<host>/events`, sobre el adaptador `ws` (`WsAdapter`) y no sobre socket.io: un motor de transporte completo no se justifica por un aviso. La autenticación reutiliza el mismo JWT de la API, en `?token=<accessToken>` o en la cabecera `Authorization: Bearer`. Solo `admin` y `teacher` pueden suscribirse; un token ausente, vencido o de otro rol cierra la conexión con el código `1008` y no recibe mensajes.
+
+| Mensaje | Cuándo | Contenido |
+| --- | --- | --- |
+| `connected` | al aceptar la suscripción | `userId`, `role`, `path` |
+| `enrollment.created` | después de que `POST /v1/enrollments` persiste | `enrollmentId`, `studentId`, `studentName`, `courseId`, `courseTitle`, `occurredAt` |
+
+```js
+import { WebSocket } from 'ws';
+
+const ws = new WebSocket(`ws://localhost:4500/events?token=${accessToken}`);
+ws.on('message', (raw) => console.log(JSON.parse(raw.toString())));
+```
+
+El aviso se publica después de guardar: si el cliente estaba desconectado no hay reintento ni cola, y la fuente de verdad sigue siendo `GET /v1/enrollments`. Esa es la frontera deliberada de la extensión: un canal efímero de notificación, sin historial, sin salas por curso y sin bus de mensajes entre réplicas. Escalarlo a varias instancias exigiría un bus, que no forma parte de esta entrega.
+
+Código: `src/events/events.gateway.ts` (suscripción, autorización y publicación), `EventsModule` (exporta el gateway) y `MatrículasModuleService` (publica al crear). Se prueba en `test/events.e2e-spec.ts` con un cliente WebSocket real contra la aplicación: un `admin` recibe el evento de una matrícula creada por HTTP, una conexión sin token se cierra con `1008` y un `estudiante` autenticado también. `events.gateway.spec.ts` cubre las mismas reglas sin red.
+
+## Prueba de carga básica
+
+La prueba formula una hipótesis y registra métricas observables; no certifica capacidad ni autoriza cargar servicios ajenos.
+
+- **Hipótesis:** con 10 conexiones durante 10 s, `GET /v1/courses` responde sin errores y con `p99` por debajo de 200 ms en un entorno local de práctica.
+- **Límites:** solo un entorno local autorizado, una ruta, sin datos masivos ni concurrencia creciente. Un resultado estable no demuestra escalabilidad.
+
+```bash
+BASE_URL=http://localhost:4500 ROUTE=/v1/courses CONNECTIONS=10 DURATION=10 npm run load:test
+```
+
+La ruta pública pasa por el limitador de peticiones. Con el valor real (`THROTTLE_LIMIT=20`) la medición describe el limitador, no la ruta, así que para medir la ruta se eleva ese valor en el entorno de práctica y se restaura después. El script vive en [coursehub-api/scripts/load-test.mjs](coursehub-api/scripts/load-test.mjs) y sale con código distinto de cero si hay errores de red o respuestas fuera de `2xx`.
+
+Resultados observados (Node 24, 2 vCPU, PostgreSQL en el mismo host, `NODE_ENV=production`):
+
+| Escenario | Peticiones | Errores de red | p50 | p99 | Máxima |
+| --- | --- | --- | --- | --- | --- |
+| A · límite real `20/min`, 10 conexiones, 5 s | 2241 (20 × `200`, 2221 × `429`) | 0 | 16 ms | 110 ms | 311 ms |
+| B · límite elevado, 10 conexiones, 10 s | 3560 (356 por segundo, todas `200`) | 0 | 22 ms | 95 ms | 238 ms |
+
+Observaciones: A confirma que el limitador responde antes que la lógica y que un `429` no es un fallo de la ruta; B muestra latencias estables con esa concurrencia. No se compara con una ruta protegida porque no existe una lectura protegida con el mismo trabajo de base de datos: medir `GET /v1/courses` contra un `401` describiría el guard, no la ruta.
+
 ## Pruebas unitarias
 
 Las pruebas usan Vitest, el runner que ya trae el proyecto, y dobles controlados: no abren PostgreSQL ni levantan HTTP.
@@ -354,6 +442,7 @@ npx vitest run update-course    # solo los archivos que coinciden
 | `matrículas-module.service.spec.ts` | estudiante inactivo, duplicado y restricción única |
 | `env.validation.spec.ts` | variables obligatorias, `NODE_ENV` y política de `synchronize` |
 | `courses-query.dto.spec.ts` | conversión de tipos y rechazo de parámetros inválidos |
+| `events.gateway.spec.ts` | el canal exige token, niega roles sin acceso, confirma la suscripción y publica solo a clientes abiertos |
 
 Cada caso sigue Arrange–Act–Assert y su nombre describe el contrato: si falla, se sabe qué comportamiento quedó desprotegido. Las pruebas del caso de uso simulan el repositorio, nunca el propio caso de uso; las del controlador simulan el caso de uso.
 
@@ -386,6 +475,9 @@ Los valores por defecto están en [coursehub-api/.env.test.example](coursehub-ap
 | `GET /v1/courses/9999` | `404` con la misma forma de error |
 | `GET /docs-json` | el contrato publicado describe exactamente las rutas `/v1/...` que responde la API, sin rutas sueltas |
 | `POST /v1/courses` en el documento | declara `security: bearer` y los errores `400`, `401` y `403` con el esquema común; el JSON no contiene secretos ni nombres internos |
+| `/events` con token de `admin` | recibe `enrollment.created` cuando `POST /v1/enrollments` persiste la matrícula |
+| `/events` sin token | cierra la conexión con el código `1008` |
+| `/events` con token de `estudiante` | cierra la conexión con el código `1008`: el canal es solo para `admin` y `teacher` |
 
 La app de prueba se configura con `configureApp` (`src/app.setup.ts`), la misma función que usa `bootstrap`, para que la validación de los DTO no diverja entre pruebas y servidor. Con `NODE_ENV=test` se activa `synchronize` (la base de pruebas se crea sola) y se omite el límite de peticiones, que está cubierto por las pruebas unitarias y por la colección `.http`.
 

@@ -34,6 +34,13 @@ describe('validateEnv', () => {
       /NODE_ENV/,
     );
   });
+
+  it('aplica el límite de peticiones por defecto y respeta el externo', () => {
+    expect(validateEnv(validEnv).THROTTLE_LIMIT).toBe(20);
+    expect(
+      validateEnv({ ...validEnv, THROTTLE_LIMIT: '5000' }).THROTTLE_LIMIT,
+    ).toBe(5000);
+  });
 });
 
 describe('isSynchronizeEnabled', () => {
@@ -67,6 +74,8 @@ describe('createTypeOrmOptions', () => {
       database: 'coursehub',
       autoLoadEntities: true,
       synchronize: false,
+      migrationsRun: true,
     });
+    expect(options.migrations).toHaveLength(1);
   });
 });

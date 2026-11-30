@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { isSynchronizeEnabled } from './env.validation.js';
+import { InitialSchema1750000000000 } from '../migrations/1750000000000-initial-schema.js';
 
 export function createTypeOrmOptions(
   config: ConfigService,
@@ -16,5 +17,10 @@ export function createTypeOrmOptions(
     database: config.getOrThrow<string>('DATABASE_NAME'),
     autoLoadEntities: true,
     synchronize: isSynchronizeEnabled(nodeEnv),
+    migrations: [InitialSchema1750000000000],
+    // Producción aplica migraciones versionadas al arrancar; nunca
+    // `synchronize`. Desarrollo y pruebas crean el esquema con synchronize, así
+    // que allí las migraciones no se ejecutan.
+    migrationsRun: nodeEnv === 'production',
   };
 }

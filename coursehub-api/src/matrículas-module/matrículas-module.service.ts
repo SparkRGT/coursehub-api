@@ -4,6 +4,8 @@ import { QueryFailedError, Repository } from 'typeorm';
 import { buildPageMeta, resolveLimit, resolvePage } from '../common/pagination.js';
 import { CoursesService } from '../courses/courses.service.js';
 import { EstudiantesService } from '../estudiantes/estudiantes.service.js';
+import { EventsGateway } from '../events/events.gateway.js';
+import { ENROLLMENT_CREATED } from '../events/events.types.js';
 import { EnrollmentsQueryDto } from './dto/enrollments-query.dto.js';
 import { CreateEnrollmentDto } from './dto/matricula-dto.js';
 import { Enrollment } from './entities/matricula.entity.js';
@@ -22,6 +24,7 @@ export class MatrículasModuleService {
     private readonly enrollmentRepository: Repository<Enrollment>,
     private readonly estudiantesService: EstudiantesService,
     private readonly coursesService: CoursesService,
+    private readonly events: EventsGateway,
   ) {}
 
   async findAll(query: EnrollmentsQueryDto) {
@@ -73,9 +76,25 @@ export class MatrículasModuleService {
     }
 
     try {
-      return await this.enrollmentRepository.save(
+      const enrollment = await this.enrollmentRepository.save(
         this.enrollmentRepository.create({ student, course }),
       );
+
+      // El aviso se publica después de guardar: si el canal falla, la
+      // matrícula ya persistida sigue siendo legible por REST.
+      this.events.publish({
+        type: ENROLLMENT_CREATED,
+        data: {
+          enrollmentId: enrollment.id,
+          studentId: student.id,
+          studentName: student.name,
+          courseId: course.id,
+          courseTitle: course.title,
+          occurredAt: new Date().toISOString(),
+        },
+      });
+
+      return enrollment;
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new ConflictException('Student is already enrolled in this course');
