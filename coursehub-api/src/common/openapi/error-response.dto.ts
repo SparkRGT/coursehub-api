@@ -44,7 +44,7 @@ const ERROR_DESCRIPTIONS: Record<number, string> = {
   401: 'Falta el token, o su firma o vigencia no son válidas',
   403: 'El token es válido pero el rol o la propiedad del recurso no alcanzan',
   404: 'El recurso solicitado no existe',
-  409: 'Conflicto de unicidad: el recurso ya existe',
+  409: 'Conflicto: el recurso ya existe o todavía está referenciado por otro',
   429: 'Límite de peticiones superado',
 };
 

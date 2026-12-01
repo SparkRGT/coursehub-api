@@ -99,10 +99,11 @@ export class EstudiantesController {
     @ApiBearerAuth()
     @ApiOperation({
         summary: 'Eliminar un estudiante',
-        description: 'Solo `admin`, y solo si el estudiante está activo.',
+        description:
+            'Solo `admin`, y solo si el estudiante está activo y no tiene matrículas. Si las tiene, responde `409`.',
     })
     @ApiOkResponse({ type: EstudianteResponseDto })
-    @ApiErrorResponses(400, 401, 403, 404)
+    @ApiErrorResponses(400, 401, 403, 404, 409)
     remove(@Param('id', ParseEstudianteIdPipe) id: number) {
         return this.estudiantesService.remove(id);
     }

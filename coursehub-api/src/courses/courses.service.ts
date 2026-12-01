@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuthenticatedUser } from '../auth/types/jwt-payload.type.js';
+import { isForeignKeyViolation } from '../common/database/postgres-errors.js';
 import { buildPageMeta, resolveLimit, resolvePage } from '../common/pagination.js';
 import { CreateCourseDto } from './dto/create-course.dto.js';
 import {
@@ -54,7 +55,16 @@ export class CoursesService {
 
   async remove(id: string) {
     const course = await this.findOne(id);
-    await this.coursesRepository.remove(course);
+    try {
+      await this.coursesRepository.remove(course);
+    } catch (error) {
+      if (isForeignKeyViolation(error)) {
+        throw new ConflictException(
+          'No se puede eliminar un curso que todavía tiene matrículas',
+        );
+      }
+      throw error;
+    }
     return course;
   }
 }

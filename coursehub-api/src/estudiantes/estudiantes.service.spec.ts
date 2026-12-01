@@ -141,6 +141,18 @@ describe('EstudiantesService', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
+  it('traduce la clave foránea de matrículas a 409 al eliminar', async () => {
+    repository.findOneBy.mockResolvedValue({ id: 4, isActive: true });
+    const driverError = new Error('foreign key') as Error & { code: string };
+    driverError.code = '23503';
+    repository.delete.mockRejectedValue(new QueryFailedError('DELETE', [], driverError));
+
+    await expect(service.remove(4)).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.remove(4)).rejects.toThrow(
+      'No se puede eliminar un estudiante que todavía tiene matrículas',
+    );
+  });
+
   it('traduce la restricción única de la base de datos a 409', async () => {
     repository.findOne.mockResolvedValue(null);
     repository.save.mockRejectedValue(uniqueViolation());

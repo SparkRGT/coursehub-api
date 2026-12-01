@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { QueryFailedError, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
+import { isForeignKeyViolation, isUniqueViolation } from '../common/database/postgres-errors.js';
 import { buildPageMeta, resolveLimit, resolvePage } from '../common/pagination.js';
 import { AddEstudianteDto } from './dto/add-estudiante.dto.js';
 import {
@@ -10,13 +11,6 @@ import {
 } from './dto/estudiante-filters.dto.js';
 import { UpdateEstudianteDto } from './dto/update-estudiante.dto.js';
 import { Estudiante } from './entities/estudiante.entity.js';
-
-function isUniqueViolation(error: unknown): boolean {
-    return (
-        error instanceof QueryFailedError &&
-        (error.driverError as { code?: string } | undefined)?.code === '23505'
-    );
-}
 
 @Injectable()
 export class EstudiantesService {
@@ -103,7 +97,16 @@ export class EstudiantesService {
         if (!estudiante.isActive) {
             throw new ConflictException('No se puede eliminar un estudiante inactivo');
         }
-        await this.estudianteRepository.delete(id);
+        try {
+            await this.estudianteRepository.delete(id);
+        } catch (error) {
+            if (isForeignKeyViolation(error)) {
+                throw new ConflictException(
+                    'No se puede eliminar un estudiante que todavía tiene matrículas',
+                );
+            }
+            throw error;
+        }
         return estudiante;
     }
 

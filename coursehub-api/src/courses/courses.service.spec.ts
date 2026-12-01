@@ -1,5 +1,7 @@
+import { ConflictException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { QueryFailedError } from 'typeorm';
 import { AuthenticatedUser } from '../auth/types/jwt-payload.type.js';
 import { UserRole } from '../users/user-role.enum.js';
 import { CoursesService } from './courses.service.js';
@@ -99,5 +101,27 @@ describe('CoursesService', () => {
       createdByUserId: teacher.id,
     });
     expect(save).toHaveBeenCalled();
+  });
+
+  it('elimina un curso sin matrículas', async () => {
+    findOneBy.mockResolvedValue({ id: 3, title: 'NestJS', level: 'beginner' });
+    remove.mockResolvedValue(undefined);
+
+    await expect(service.remove('3')).resolves.toMatchObject({ id: 3 });
+    expect(remove).toHaveBeenCalled();
+  });
+
+  it('traduce la clave foránea de matrículas a 409 y no filtra el SQL', async () => {
+    findOneBy.mockResolvedValue({ id: 3, title: 'NestJS', level: 'beginner' });
+    const driverError = new Error(
+      'update or delete on table "course" violates foreign key',
+    ) as Error & { code: string };
+    driverError.code = '23503';
+    remove.mockRejectedValue(new QueryFailedError('DELETE', [], driverError));
+
+    await expect(service.remove('3')).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.remove('3')).rejects.toThrow(
+      'No se puede eliminar un curso que todavía tiene matrículas',
+    );
   });
 });

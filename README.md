@@ -159,7 +159,7 @@ Todas las respuestas de error pasan por un filtro global (`HttpExceptionFilter`)
 }
 ```
 
-`400` conserva los mensajes de validación en un arreglo. `401` no distingue si falló el correo o la contraseña. `403` indica que la identidad existe pero no tiene permiso. Un error inesperado responde `500` con `Internal server error`: la traza y el detalle quedan solo en el log del servidor.
+`400` conserva los mensajes de validación en un arreglo. `401` no distingue si falló el correo o la contraseña. `403` indica que la identidad existe pero no tiene permiso. `409` cubre tanto un duplicado (`23505`) como un borrado que todavía tiene matrículas (`23503`, `ON DELETE RESTRICT`): el cliente recibe un mensaje de negocio y no el SQL. Un error inesperado responde `500` con `Internal server error`: la traza y el detalle quedan solo en el log del servidor.
 
 ## Registro de solicitudes y tiempos
 
@@ -265,6 +265,7 @@ Content-Type: application/json
 | Estudiante o curso inexistente | `404 Not Found` |
 | Estudiante inactivo | `400 Bad Request` |
 | Pareja estudiante–curso ya matriculada | `409 Conflict` |
+| Borrar un curso o un estudiante que todavía tiene matrículas | `409 Conflict` |
 | Id de ruta no numérico, por ejemplo `GET /v1/courses/abc` | `400 Bad Request` |
 
 Niveles válidos de un curso: `beginner`, `intermediate`, `advanced`.
@@ -488,6 +489,35 @@ La app de prueba se configura con `configureApp` (`src/app.setup.ts`), la misma 
 Cada paso aparece con nombre propio en la pestaña *Actions*, de modo que un fallo se identifica sin leer toda la salida. Para reproducir el flujo en local basta con ejecutar esos mismos comandos en `coursehub-api` con el PostgreSQL de pruebas levantado.
 
 La auditoría se marca como informativa a propósito: hoy reporta avisos en dependencias transitivas de Express (`body-parser`, `multer`, `proxy-addr`, `qs`) con corrección disponible en una actualización de versión. Se resolverá como cambio planificado y verificado, no cambiando versiones dentro del flujo para dejar el estado en verde.
+
+## Cierre técnico
+
+La revisión final recorrió arquitectura, seguridad, calidad, contrato y operación. De ahí salieron tres riesgos. Solo se corrigió el que se puede probar en esta entrega.
+
+| Riesgo | Impacto | Esfuerzo | Decisión |
+| --- | --- | --- | --- |
+| `DELETE` de un curso o estudiante con matrículas chocaba con `ON DELETE RESTRICT` y salía como `500`, con el error de PostgreSQL fuera del contrato | Alto: el cliente no puede distinguir un conflicto de un fallo interno | Bajo | Corregido |
+| Las reglas de matrícula siguen dentro de un servicio acoplado a TypeORM; solo la actualización de cursos pasa por un caso de uso y un puerto | Medio: el patrón existe, pero no está generalizado | Alto para el cierre | Fuera de alcance |
+| El canal WebSocket y el contador de peticiones viven en la memoria del proceso | Medio si hubiera más de una instancia | Alto: haría falta un bus | Fuera de alcance; es el límite conocido de la extensión |
+
+La corrección está en `CoursesService.remove` y `EstudiantesService.remove`. Ambos traducen el código `23503` con `isForeignKeyViolation` a `409` y un mensaje fijo. `DELETE /v1/courses/:id` y `DELETE /v1/estudiantes/:id` declaran ese `409` en OpenAPI. La comprobación es unitaria, sin base de datos: `courses.service.spec.ts`, `estudiantes.service.spec.ts` y `postgres-errors.spec.ts`. Un error que no es `23503` se vuelve a lanzar para que el filtro global siga respondiendo `500` sin SQL.
+
+Queda fuera de alcance extraer el resto de reglas a casos de uso y compartir el canal de eventos entre instancias.
+
+## Guion de la demostración
+
+1. Problema: una API para consultar cursos, estudiantes y matrículas, con escrituras reservadas a quien corresponde.
+2. Arquitectura: `PATCH /v1/courses/:id` entra por el controlador, la propiedad del curso se decide en `UpdateCourseUseCase` y la persistencia pasa por `CourseRepository`.
+3. Seguridad: sin token, `POST /v1/courses` responde `401`; con rol `student`, `403`; con `admin`, `201`. El `409` nuevo muestra el otro lado del contrato: borrar un curso con matrículas no es un `500`.
+4. Calidad: `update-course.use-case.spec.ts` cubre propietario, ajeno, admin e inexistente; `test/app.e2e-spec.ts` cubre la lectura pública, el `401`, el `403` y el alta de un admin; `.github/workflows/ci.yml` repite lint, unitarias, e2e y build.
+5. Contrato y operación: `/docs` fuera de producción, variables en `.env.example` y `.env.docker.example`, imagen en `Dockerfile` y arranque con `docker compose --env-file .env.docker up --build`.
+6. Extensión: `ws://<host>/events` avisa `enrollment.created` solo a `admin` y `teacher`. No hay cola ni bus entre réplicas.
+
+La colección Bruno de la sección [Demostración](#demostración) recorre el flujo principal. El `409` de borrado se comprueba con las pruebas unitarias citadas; no hace falta improvisar datos en la defensa.
+
+## Límite conocido y siguiente mejora
+
+El límite que condiciona la operación es el canal en memoria: un aviso se pierde si el cliente no está conectado y no llega a otra instancia. La mejora siguiente, y la única que vale la pena antes de repartir el proceso, es publicar `enrollment.created` en un bus compartido y tratar `GET /v1/enrollments` como la fuente de verdad que ya es. Hasta entonces, una sola instancia y el REST cubren el caso.
 
 ## Organización
 
