@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { QueryFailedError, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
+import { isUniqueViolation } from '../common/database-errors.js';
 import { buildPageMeta, resolveLimit, resolvePage } from '../common/pagination.js';
 import { CoursesService } from '../courses/courses.service.js';
 import { EstudiantesService } from '../estudiantes/estudiantes.service.js';
@@ -9,13 +10,6 @@ import { ENROLLMENT_CREATED } from '../events/events.types.js';
 import { EnrollmentsQueryDto } from './dto/enrollments-query.dto.js';
 import { CreateEnrollmentDto } from './dto/matricula-dto.js';
 import { Enrollment } from './entities/matricula.entity.js';
-
-function isUniqueViolation(error: unknown): boolean {
-  return (
-    error instanceof QueryFailedError &&
-    (error.driverError as { code?: string } | undefined)?.code === '23505'
-  );
-}
 
 @Injectable()
 export class MatrículasModuleService {

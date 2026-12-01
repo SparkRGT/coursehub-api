@@ -1,5 +1,7 @@
+import { ConflictException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { QueryFailedError } from 'typeorm';
 import { AuthenticatedUser } from '../auth/types/jwt-payload.type.js';
 import { UserRole } from '../users/user-role.enum.js';
 import { CoursesService } from './courses.service.js';
@@ -86,6 +88,17 @@ describe('CoursesService', () => {
     expect(findAndCount).toHaveBeenCalledWith(
       expect.objectContaining({ order: { id: 'ASC' } }),
     );
+  });
+
+  it('traduce la clave foránea a 409 al eliminar un curso con matrículas', async () => {
+    findOneBy.mockResolvedValue({ id: 3, title: 'NestJS', level: 'beginner' });
+    const driverError = new Error('violates foreign key constraint') as Error & {
+      code: string;
+    };
+    driverError.code = '23503';
+    remove.mockRejectedValue(new QueryFailedError('DELETE', [], driverError));
+
+    await expect(service.remove('3')).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('registra al usuario autenticado como propietario del curso', async () => {

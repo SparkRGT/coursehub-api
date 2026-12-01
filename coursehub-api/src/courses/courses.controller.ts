@@ -94,9 +94,12 @@ export class CoursesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Eliminar un curso', description: 'Solo `admin`.' })
+  @ApiOperation({
+    summary: 'Eliminar un curso',
+    description: 'Solo `admin`. Un curso con matrículas responde `409`: primero se cancelan.',
+  })
   @ApiOkResponse({ type: CourseResponseDto })
-  @ApiErrorResponses(400, 401, 403, 404)
+  @ApiErrorResponses(400, 401, 403, 404, 409)
   remove(@Param('id', ParseIntPipe) id: number) {
     return this.coursesService.remove(String(id));
   }
