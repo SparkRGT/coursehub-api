@@ -6,6 +6,7 @@ import { configureApp } from '../src/app.setup.js';
 import { SWAGGER_JSON_PATH, setupSwagger } from '../src/config/swagger.js';
 
 type ApiOperation = {
+  description?: string;
   security?: Record<string, string[]>[];
   responses?: Record<
     string,
@@ -107,6 +108,13 @@ describe('Contrato OpenAPI (e2e)', () => {
         '#/components/schemas/ErrorResponseDto',
       );
     }
+  });
+
+  it('documenta el 409 de eliminar un curso con matrículas', () => {
+    expect(errorSchemaRef('/v1/courses/{id}', 'delete', 409)).toBe(
+      '#/components/schemas/ErrorResponseDto',
+    );
+    expect(operation('/v1/courses/{id}', 'delete').description).toContain('409');
   });
 
   it('documenta el 404 de un curso inexistente y no expone detalles internos', () => {

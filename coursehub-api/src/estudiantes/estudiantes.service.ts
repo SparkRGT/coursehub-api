@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { isForeignKeyViolation, isUniqueViolation } from '../common/database/postgres-errors.js';
+import { isReferenceViolation, isUniqueViolation } from '../common/database-errors.js';
 import { buildPageMeta, resolveLimit, resolvePage } from '../common/pagination.js';
 import { AddEstudianteDto } from './dto/add-estudiante.dto.js';
 import {
@@ -100,9 +100,11 @@ export class EstudiantesService {
         try {
             await this.estudianteRepository.delete(id);
         } catch (error) {
-            if (isForeignKeyViolation(error)) {
+            // La matrícula referencia al estudiante con `ON DELETE RESTRICT`:
+            // el rechazo es un conflicto con datos existentes, no un 500.
+            if (isReferenceViolation(error)) {
                 throw new ConflictException(
-                    'No se puede eliminar un estudiante que todavía tiene matrículas',
+                    'No se puede eliminar un estudiante con matrículas; cancélalas primero',
                 );
             }
             throw error;

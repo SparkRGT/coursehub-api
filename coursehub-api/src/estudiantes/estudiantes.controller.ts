@@ -100,7 +100,7 @@ export class EstudiantesController {
     @ApiOperation({
         summary: 'Eliminar un estudiante',
         description:
-            'Solo `admin`, y solo si el estudiante está activo y no tiene matrículas. Si las tiene, responde `409`.',
+            'Solo `admin`, y solo si el estudiante está activo. Un estudiante con matrículas responde `409`: primero se cancelan.',
     })
     @ApiOkResponse({ type: EstudianteResponseDto })
     @ApiErrorResponses(400, 401, 403, 404, 409)

@@ -11,6 +11,16 @@ function uniqueViolation() {
   return new QueryFailedError('INSERT', [], driverError);
 }
 
+// PostgreSQL 19 responde `23001` (restrict_violation) a un `ON DELETE RESTRICT`;
+// PostgreSQL anteriores responden `23503` (foreign_key_violation).
+function restrictViolation(code = '23001') {
+  const driverError = new Error('violates RESTRICT setting') as Error & {
+    code: string;
+  };
+  driverError.code = code;
+  return new QueryFailedError('DELETE', [], driverError);
+}
+
 describe('EstudiantesService', () => {
   let service: EstudiantesService;
 
@@ -141,16 +151,26 @@ describe('EstudiantesService', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('traduce la clave foránea de matrículas a 409 al eliminar', async () => {
-    repository.findOneBy.mockResolvedValue({ id: 4, isActive: true });
-    const driverError = new Error('foreign key') as Error & { code: string };
-    driverError.code = '23503';
-    repository.delete.mockRejectedValue(new QueryFailedError('DELETE', [], driverError));
+  it('elimina un estudiante sin matrículas', async () => {
+    repository.findOneBy.mockResolvedValue({ id: 7, isActive: true });
+    repository.delete.mockResolvedValue({ affected: 1 });
 
-    await expect(service.remove(4)).rejects.toBeInstanceOf(ConflictException);
-    await expect(service.remove(4)).rejects.toThrow(
-      'No se puede eliminar un estudiante que todavía tiene matrículas',
-    );
+    await expect(service.remove(7)).resolves.toMatchObject({ id: 7 });
+    expect(repository.delete).toHaveBeenCalledWith(7);
+  });
+
+  it('traduce el rechazo por matrículas a 409 al eliminar un estudiante', async () => {
+    repository.findOneBy.mockResolvedValue({ id: 7, isActive: true });
+    repository.delete.mockRejectedValue(restrictViolation());
+
+    await expect(service.remove(7)).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('reconoce también el código clásico 23503 de PostgreSQL', async () => {
+    repository.findOneBy.mockResolvedValue({ id: 7, isActive: true });
+    repository.delete.mockRejectedValue(restrictViolation('23503'));
+
+    await expect(service.remove(7)).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('traduce la restricción única de la base de datos a 409', async () => {

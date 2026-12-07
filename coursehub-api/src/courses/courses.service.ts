@@ -2,7 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuthenticatedUser } from '../auth/types/jwt-payload.type.js';
-import { isForeignKeyViolation } from '../common/database/postgres-errors.js';
+import { isReferenceViolation } from '../common/database-errors.js';
 import { buildPageMeta, resolveLimit, resolvePage } from '../common/pagination.js';
 import { CreateCourseDto } from './dto/create-course.dto.js';
 import {
@@ -58,9 +58,11 @@ export class CoursesService {
     try {
       await this.coursesRepository.remove(course);
     } catch (error) {
-      if (isForeignKeyViolation(error)) {
+      // La matrícula referencia al curso con `ON DELETE RESTRICT`: el rechazo
+      // es un conflicto con datos existentes, no un 500.
+      if (isReferenceViolation(error)) {
         throw new ConflictException(
-          'No se puede eliminar un curso que todavía tiene matrículas',
+          'No se puede eliminar un curso con matrículas; cancélalas primero',
         );
       }
       throw error;

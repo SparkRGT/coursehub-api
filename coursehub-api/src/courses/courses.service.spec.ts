@@ -90,6 +90,17 @@ describe('CoursesService', () => {
     );
   });
 
+  it('traduce la clave foránea a 409 al eliminar un curso con matrículas', async () => {
+    findOneBy.mockResolvedValue({ id: 3, title: 'NestJS', level: 'beginner' });
+    const driverError = new Error('violates foreign key constraint') as Error & {
+      code: string;
+    };
+    driverError.code = '23503';
+    remove.mockRejectedValue(new QueryFailedError('DELETE', [], driverError));
+
+    await expect(service.remove('3')).rejects.toBeInstanceOf(ConflictException);
+  });
+
   it('registra al usuario autenticado como propietario del curso', async () => {
     save.mockImplementation((course: Partial<Course>) => course);
 

@@ -159,7 +159,9 @@ Todas las respuestas de error pasan por un filtro global (`HttpExceptionFilter`)
 }
 ```
 
-`400` conserva los mensajes de validación en un arreglo. `401` no distingue si falló el correo o la contraseña. `403` indica que la identidad existe pero no tiene permiso. `409` cubre tanto un duplicado (`23505`) como un borrado que todavía tiene matrículas (`23503`, `ON DELETE RESTRICT`): el cliente recibe un mensaje de negocio y no el SQL. Un error inesperado responde `500` con `Internal server error`: la traza y el detalle quedan solo en el log del servidor.
+`400` conserva los mensajes de validación en un arreglo. `401` no distingue si falló el correo o la contraseña. `403` indica que la identidad existe pero no tiene permiso. Un error inesperado responde `500` con `Internal server error`: la traza y el detalle quedan solo en el log del servidor.
+
+`409` es un conflicto con datos existentes, no un fallo del servidor. Además del correo y la matrícula duplicados, cubre el borrado de un curso o estudiante que todavía tiene matrículas: la clave foránea es `ON DELETE RESTRICT` y `src/common/database-errors.ts` traduce los códigos SQLSTATE de PostgreSQL (`23505` unicidad; `23503` y `23001` referencia) antes de que el error llegue al filtro.
 
 ## Registro de solicitudes y tiempos
 
@@ -265,7 +267,7 @@ Content-Type: application/json
 | Estudiante o curso inexistente | `404 Not Found` |
 | Estudiante inactivo | `400 Bad Request` |
 | Pareja estudiante–curso ya matriculada | `409 Conflict` |
-| Borrar un curso o un estudiante que todavía tiene matrículas | `409 Conflict` |
+| Eliminar un curso o un estudiante que tiene matrículas | `409 Conflict`; primero se cancelan las matrículas |
 | Id de ruta no numérico, por ejemplo `GET /v1/courses/abc` | `400 Bad Request` |
 
 Niveles válidos de un curso: `beginner`, `intermediate`, `advanced`.
@@ -438,8 +440,8 @@ npx vitest run update-course    # solo los archivos que coinciden
 | `request-logger.middleware.spec.ts` | el registro no incluye cabeceras ni cuerpos |
 | `auth.service.spec.ts` | se firma el token solo tras validar credenciales y el rol viaja en el payload |
 | `roles.guard.spec.ts` | rol permitido, rol distinto y ausencia de identidad |
-| `estudiantes.service.spec.ts` | filtros combinados, búsqueda, paginación, orden y correo duplicado |
-| `courses.service.spec.ts` | filtros, paginación y propietario asignado al crear |
+| `estudiantes.service.spec.ts` | filtros combinados, búsqueda, paginación, orden, correo duplicado y borrado con matrículas → `409` |
+| `courses.service.spec.ts` | filtros, paginación, propietario asignado al crear y borrado con matrículas → `409` |
 | `matrículas-module.service.spec.ts` | estudiante inactivo, duplicado y restricción única |
 | `env.validation.spec.ts` | variables obligatorias, `NODE_ENV` y política de `synchronize` |
 | `courses-query.dto.spec.ts` | conversión de tipos y rechazo de parámetros inválidos |
@@ -479,6 +481,9 @@ Los valores por defecto están en [coursehub-api/.env.test.example](coursehub-ap
 | `/events` con token de `admin` | recibe `enrollment.created` cuando `POST /v1/enrollments` persiste la matrícula |
 | `/events` sin token | cierra la conexión con el código `1008` |
 | `/events` con token de `estudiante` | cierra la conexión con el código `1008`: el canal es solo para `admin` y `teacher` |
+| `DELETE /v1/estudiantes/:id` con matrícula | `409` con la forma de error común, no `500`; el estudiante sigue existiendo |
+| `DELETE /v1/courses/:id` con matrícula | `409`: la clave foránea `ON DELETE RESTRICT` se traduce, no se filtra como fallo del servidor |
+| `DELETE` tras cancelar la matrícula | `200`: el rechazo anterior no dejó nada a medias |
 
 La app de prueba se configura con `configureApp` (`src/app.setup.ts`), la misma función que usa `bootstrap`, para que la validación de los DTO no diverja entre pruebas y servidor. Con `NODE_ENV=test` se activa `synchronize` (la base de pruebas se crea sola) y se omite el límite de peticiones, que está cubierto por las pruebas unitarias y por la colección `.http`.
 
@@ -490,35 +495,12 @@ Cada paso aparece con nombre propio en la pestaña *Actions*, de modo que un fal
 
 La auditoría se marca como informativa a propósito: hoy reporta avisos en dependencias transitivas de Express (`body-parser`, `multer`, `proxy-addr`, `qs`) con corrección disponible en una actualización de versión. Se resolverá como cambio planificado y verificado, no cambiando versiones dentro del flujo para dejar el estado en verde.
 
-## Cierre técnico
-
-La revisión final recorrió arquitectura, seguridad, calidad, contrato y operación. De ahí salieron tres riesgos. Solo se corrigió el que se puede probar en esta entrega.
-
-| Riesgo | Impacto | Esfuerzo | Decisión |
-| --- | --- | --- | --- |
-| `DELETE` de un curso o estudiante con matrículas chocaba con `ON DELETE RESTRICT` y salía como `500`, con el error de PostgreSQL fuera del contrato | Alto: el cliente no puede distinguir un conflicto de un fallo interno | Bajo | Corregido |
-| Las reglas de matrícula siguen dentro de un servicio acoplado a TypeORM; solo la actualización de cursos pasa por un caso de uso y un puerto | Medio: el patrón existe, pero no está generalizado | Alto para el cierre | Fuera de alcance |
-| El canal WebSocket y el contador de peticiones viven en la memoria del proceso | Medio si hubiera más de una instancia | Alto: haría falta un bus | Fuera de alcance; es el límite conocido de la extensión |
-
-La corrección está en `CoursesService.remove` y `EstudiantesService.remove`. Ambos traducen el código `23503` con `isForeignKeyViolation` a `409` y un mensaje fijo. `DELETE /v1/courses/:id` y `DELETE /v1/estudiantes/:id` declaran ese `409` en OpenAPI. La comprobación es unitaria, sin base de datos: `courses.service.spec.ts`, `estudiantes.service.spec.ts` y `postgres-errors.spec.ts`. Un error que no es `23503` se vuelve a lanzar para que el filtro global siga respondiendo `500` sin SQL.
-
-Queda fuera de alcance extraer el resto de reglas a casos de uso y compartir el canal de eventos entre instancias.
-
-## Guion de la demostración
-
-1. Problema: una API para consultar cursos, estudiantes y matrículas, con escrituras reservadas a quien corresponde.
-2. Arquitectura: `PATCH /v1/courses/:id` entra por el controlador, la propiedad del curso se decide en `UpdateCourseUseCase` y la persistencia pasa por `CourseRepository`.
-3. Seguridad: sin token, `POST /v1/courses` responde `401`; con rol `student`, `403`; con `admin`, `201`. El `409` nuevo muestra el otro lado del contrato: borrar un curso con matrículas no es un `500`.
-4. Calidad: `update-course.use-case.spec.ts` cubre propietario, ajeno, admin e inexistente; `test/app.e2e-spec.ts` cubre la lectura pública, el `401`, el `403` y el alta de un admin; `.github/workflows/ci.yml` repite lint, unitarias, e2e y build.
-5. Contrato y operación: `/docs` fuera de producción, variables en `.env.example` y `.env.docker.example`, imagen en `Dockerfile` y arranque con `docker compose --env-file .env.docker up --build`.
-6. Extensión: `ws://<host>/events` avisa `enrollment.created` solo a `admin` y `teacher`. No hay cola ni bus entre réplicas.
-
-La colección Bruno de la sección [Demostración](#demostración) recorre el flujo principal. El `409` de borrado se comprueba con las pruebas unitarias citadas; no hace falta improvisar datos en la defensa.
-
-## Límite conocido y siguiente mejora
-
-El límite que condiciona la operación es el canal en memoria: un aviso se pierde si el cliente no está conectado y no llega a otra instancia. La mejora siguiente, y la única que vale la pena antes de repartir el proceso, es publicar `enrollment.created` en un bus compartido y tratar `GET /v1/enrollments` como la fuente de verdad que ya es. Hasta entonces, una sola instancia y el REST cubren el caso.
-
 ## Organización
 
 Los controladores delegan. Los DTO validan la entrada con `ValidationPipe` (`whitelist` y `forbidNonWhitelisted`). Los servicios concentran las reglas: estudiante activo, pareja única, paginación y columnas de orden permitidas. La actualización de cursos es el primer caso de uso con puerto y adaptador; los componentes transversales (logging, errores, tiempos) se aplican una sola vez desde `AppModule`.
+
+## Cierre técnico (semana 16)
+
+La revisión final siguió la lista de la sesión 31 (arquitectura, seguridad, calidad, contrato y operación) y encontró un borde que no tenía evidencia: borrar un curso o un estudiante con matrículas respondía `500`. Ahora responde `409` del contrato común, con pruebas unitarias y e2e que lo fijan.
+
+La evidencia completa está en [docs/cierre-semana-16.md](docs/cierre-semana-16.md): revisión área por área con el archivo que la sostiene, los tres riesgos clasificados, el cambio con su comprobación antes y después, el guion de demostración, las respuestas de defensa y los límites conocidos con la siguiente mejora priorizada.

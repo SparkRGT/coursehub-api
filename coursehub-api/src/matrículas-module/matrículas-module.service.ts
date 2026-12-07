@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { isUniqueViolation } from '../common/database/postgres-errors.js';
+import { isUniqueViolation } from '../common/database-errors.js';
 import { buildPageMeta, resolveLimit, resolvePage } from '../common/pagination.js';
 import { CoursesService } from '../courses/courses.service.js';
 import { EstudiantesService } from '../estudiantes/estudiantes.service.js';

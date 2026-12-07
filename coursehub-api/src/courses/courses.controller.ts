@@ -96,8 +96,7 @@ export class CoursesController {
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Eliminar un curso',
-    description:
-      'Solo `admin`. Si el curso todavía tiene matrículas, responde `409` y no lo borra.',
+    description: 'Solo `admin`. Un curso con matrículas responde `409`: primero se cancelan.',
   })
   @ApiOkResponse({ type: CourseResponseDto })
   @ApiErrorResponses(400, 401, 403, 404, 409)
