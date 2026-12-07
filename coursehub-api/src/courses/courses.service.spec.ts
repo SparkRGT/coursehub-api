@@ -132,7 +132,7 @@ describe('CoursesService', () => {
 
     await expect(service.remove('3')).rejects.toBeInstanceOf(ConflictException);
     await expect(service.remove('3')).rejects.toThrow(
-      'No se puede eliminar un curso que todavía tiene matrículas',
+      'No se puede eliminar un curso con matrículas; cancélalas primero',
     );
   });
 });
